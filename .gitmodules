@@ -2,7 +2,3 @@
 	path = references/parakeet-rs
 	url = https://github.com/altunenes/parakeet-rs
 	shallow = true
-[submodule "references/coro"]
-	path = references/coro
-	url = https://github.com/collectiveai-team/coro
-	shallow = true

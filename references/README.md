@@ -10,12 +10,18 @@
 
 | Репозиторий | Путь | Ветка | Коммит | Дата коммита | Проверено | Конспект |
 |---|---|---|---|---|---|---|
-| [altunenes/parakeet-rs](https://github.com/altunenes/parakeet-rs) | [parakeet-rs/](parakeet-rs/) | `master` | `ddf25e4` | 2026-12-11 | 2026-12-17 | `docs/notes/parakeet.md`, `docs/notes/speaker-recognition.md` |
-| [collectiveai-team/coro](https://github.com/collectiveai-team/coro) | [coro/](coro/) | `main` (тег `v1.10.4`) | `fe36462` | 2026-12-14 | 2026-12-17 | `docs/notes/parakeet.md`, `docs/notes/speaker-recognition.md` |
+| [altunenes/parakeet-rs](https://github.com/altunenes/parakeet-rs) | [parakeet-rs/](parakeet-rs/) | `master` | `ddf25e4` | 2026-12-11 | 2026-12-17 | `docs/notes/parakeet.md`, `docs/notes/speaker-recognition.md` (диаризация — для сервиса `voiceprint`) |
 
 ## Журнал изменений
 
 Новые записи — сверху.
+
+### 2026-12-17 — coro: перенесён в референсы сервиса voiceprint
+
+- Решение владельца агента: голоса — отдельный сервис `mercurius-voiceprint`; `coro` нужен ему (склейка слов с
+  говорящими), а не распознаванию. Теперь — `services/voiceprint/references/coro`.
+- `parakeet-rs` остаётся здесь: на нём движок распознавания; `voiceprint` берёт из него диаризацию и ссылается на
+  этот путь.
 
 ### 2026-12-17 — parakeet-rs, coro: добавлены
 
