@@ -1,0 +1,39 @@
+[package]
+name = "mercurius-parakeet"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Speech to text on this host with NVIDIA Parakeet and Nemotron models on the CPU: whole recordings and a stream while it is spoken"
+repository = "https://github.com/opencck/mercurius-parakeet"
+publish = false
+
+[features]
+# The real model (parakeet-rs on ONNX Runtime). Off in CI: the tests run on a stand-in model and download nothing.
+default = ["model"]
+model = ["dep:parakeet-rs", "dep:ureq", "dep:sha2"]
+
+[dependencies]
+parakeet-rs = { version = "=0.5.0", optional = true }
+ureq = { version = "2.12", optional = true }
+sha2 = { version = "0.10", optional = true }
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "alac"] }
+audiopus = "0.2"
+subtle = "2.6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
