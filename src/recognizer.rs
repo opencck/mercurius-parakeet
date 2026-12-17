@@ -101,19 +101,24 @@ impl Recognizer {
             .or_else(|| self.settings.language.clone())
     }
 
-    /// A whole file: decoded, then recognised within the time limit. Refused at once when the queue is full. The
-    /// places stay with the work: a client that goes away does not free them before the model is done.
+    /// A place in the queue of files, taken before the file is read: refused at once when the queue is full.
+    pub fn ticket(&self) -> Result<OwnedSemaphorePermit, Refusal> {
+        self.engine()?;
+        self.waiting
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Refusal::Busy)
+    }
+
+    /// A whole file with its place in the queue: decoded, then recognised within the time limit. The places stay with
+    /// the work: a client that goes away does not free them before the model is done.
     pub async fn transcribe(
         &self,
+        ticket: OwnedSemaphorePermit,
         data: Vec<u8>,
         language: Option<&str>,
     ) -> Result<(Transcript, f32), Refusal> {
         let engine = self.engine()?;
-        let ticket = self
-            .waiting
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Refusal::Busy)?;
         let place = self
             .files
             .clone()
@@ -122,11 +127,18 @@ impl Recognizer {
             .map_err(|_| Refusal::Busy)?;
         let language = self.language(language);
         let timeout = self.settings.timeout;
-        let max_seconds = timeout.saturating_mul(20).min(4 * 3600);
+        // the model hears about eight times faster than speech: more sound than this could not be heard in time
+        let max_seconds = timeout.saturating_mul(10).min(4 * 3600);
         let deadline = Instant::now() + Duration::from_secs(timeout);
         tokio::task::spawn_blocking(move || {
             let _held = (ticket, place);
-            let samples = audio::decode(data, max_seconds).map_err(Refusal::Audio)?;
+            let samples = audio::decode(data, max_seconds, Some(deadline)).map_err(|e| {
+                if e.0 == audio::TIMED_OUT {
+                    Refusal::TimedOut(timeout)
+                } else {
+                    Refusal::Audio(e)
+                }
+            })?;
             let seconds = samples.len() as f32 / audio::RATE as f32;
             engine
                 .transcribe(&samples, language.as_deref(), deadline)
@@ -177,13 +189,13 @@ mod tests {
     #[tokio::test]
     async fn not_ready_until_loaded() {
         let r = Recognizer::new(settings(&[]));
-        assert_eq!(
-            r.transcribe(wav(1), None).await.unwrap_err(),
-            Refusal::NotReady
-        );
+        assert!(matches!(r.ticket(), Err(Refusal::NotReady)));
         assert!(matches!(r.place(), Err(Refusal::NotReady)));
         r.set(State::Ready(Arc::new(StandIn::new())));
-        let (t, seconds) = r.transcribe(wav(2), None).await.unwrap();
+        let (t, seconds) = r
+            .transcribe(r.ticket().unwrap(), wav(2), None)
+            .await
+            .unwrap();
         assert_eq!(t.text, "w0 w1 w2 w3");
         assert_eq!(seconds, 2.0);
     }
@@ -207,9 +219,12 @@ mod tests {
             delay: Duration::from_millis(300),
         })));
         let r2 = r.clone();
-        let running = tokio::spawn(async move { r2.transcribe(wav(1), None).await });
+        let running = tokio::spawn(async move {
+            let ticket = r2.ticket().unwrap();
+            r2.transcribe(ticket, wav(1), None).await
+        });
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(r.transcribe(wav(1), None).await.unwrap_err(), Refusal::Busy);
+        assert!(matches!(r.ticket(), Err(Refusal::Busy)));
         assert!(running.await.unwrap().is_ok());
     }
 
@@ -218,7 +233,8 @@ mod tests {
         let r = Recognizer::new(settings(&[]));
         r.set(State::Ready(Arc::new(StandIn::new())));
         assert!(matches!(
-            r.transcribe(b"xx".to_vec(), None).await,
+            r.transcribe(r.ticket().unwrap(), b"xx".to_vec(), None)
+                .await,
             Err(Refusal::Audio(_))
         ));
         r.set(State::Ready(Arc::new(StandIn {
@@ -226,7 +242,9 @@ mod tests {
             delay: Duration::ZERO,
         })));
         assert_eq!(
-            r.transcribe(wav(1), None).await.unwrap_err(),
+            r.transcribe(r.ticket().unwrap(), wav(1), None)
+                .await
+                .unwrap_err(),
             Refusal::Failed("boom".into())
         );
     }

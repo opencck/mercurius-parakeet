@@ -69,11 +69,15 @@ fn fetch(spec: &ModelSpec, dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("models dir: {e}"))?;
     for (name, size, sha) in spec.files {
         let path = dir.join(name);
+        // a file kept from an earlier start is checked again: a changed volume is not trusted
         if fs::metadata(&path)
             .map(|m| m.len() == *size)
             .unwrap_or(false)
         {
-            continue;
+            if sha256_of(&path)? == *sha {
+                continue;
+            }
+            tracing::warn!(file = %name, "a kept model file differs from the pinned one, downloading again");
         }
         let url = format!(
             "https://huggingface.co/{REPOSITORY}/resolve/{REVISION}/{}/{name}",
@@ -106,7 +110,7 @@ fn fetch(spec: &ModelSpec, dir: &Path) -> Result<(), String> {
         }
         out.sync_all().map_err(|e| format!("write {name}: {e}"))?;
         let digest = format!("{:x}", hasher.finalize());
-        if total != *size || (!sha.is_empty() && digest != *sha) {
+        if total != *size || digest != *sha {
             let _ = fs::remove_file(&part);
             return Err(format!(
                 "{name}: size or checksum differs from the pinned revision"
@@ -115,6 +119,22 @@ fn fetch(spec: &ModelSpec, dir: &Path) -> Result<(), String> {
         fs::rename(&part, &path).map_err(|e| format!("write {name}: {e}"))?;
     }
     Ok(())
+}
+
+fn sha256_of(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("read model: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("read model: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 impl Unified {

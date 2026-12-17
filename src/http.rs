@@ -152,12 +152,17 @@ async fn transcriptions(
             "file_too_large",
         );
     }
+    let ticket = match rec.ticket() {
+        Ok(t) => t,
+        Err(Refusal::NotReady) => return not_ready(),
+        Err(_) => return busy(),
+    };
     let (file, language, format) = match read_form(form, rec.settings().max_bytes).await {
         Ok(v) => v,
         Err(r) => return r,
     };
     let started = Instant::now();
-    match rec.transcribe(file, language.as_deref()).await {
+    match rec.transcribe(ticket, file, language.as_deref()).await {
         Ok((transcript, seconds)) => {
             tracing::info!(
                 seconds = format!("{seconds:.1}"),
@@ -331,15 +336,31 @@ async fn speech(mut socket: WebSocket, rec: Arc<Recognizer>, place: StreamPlace)
     let idle = Duration::from_secs(rec.settings().idle);
     let limit = rec.settings().stream_seconds as usize * audio::RATE as usize;
     let started = Instant::now();
+    // the place is held at most this long, whatever the client sends; pings do not count as speech
+    let until = started + wall(rec.settings().stream_seconds);
+    let mut spoke = started;
     let mut session: Option<Box<dyn Session>> = None;
     let (mut heard, mut last) = (0usize, String::new());
     let open = |language: Option<&str>| place.session(rec.language(language).as_deref());
     loop {
-        let message = match tokio::time::timeout(idle, socket.recv()).await {
+        let now = Instant::now();
+        if now >= until {
+            return finish(socket, close::TOO_LONG, Some("the stream is open too long")).await;
+        }
+        let wait = (spoke + idle)
+            .saturating_duration_since(now)
+            .min(until - now);
+        let message = match tokio::time::timeout(wait, socket.recv()).await {
+            Err(_) if Instant::now() >= until => {
+                return finish(socket, close::TOO_LONG, Some("the stream is open too long")).await;
+            }
             Err(_) => return finish(socket, close::IDLE, Some("the client is silent")).await,
             Ok(None) | Ok(Some(Err(_))) => return,
             Ok(Some(Ok(m))) => m,
         };
+        if matches!(message, Message::Text(_) | Message::Binary(_)) {
+            spoke = Instant::now();
+        }
         match message {
             Message::Text(text) => {
                 let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -387,6 +408,9 @@ async fn speech(mut socket: WebSocket, rec: Arc<Recognizer>, place: StreamPlace)
                 }
             }
             Message::Binary(bytes) => {
+                if bytes.len() < 2 {
+                    return finish(socket, close::BROKEN, Some("a message holds no sound")).await;
+                }
                 if bytes.len() > MAX_CHUNK_BYTES {
                     return finish(
                         socket,
@@ -433,6 +457,11 @@ async fn speech(mut socket: WebSocket, rec: Arc<Recognizer>, place: StreamPlace)
             Message::Ping(_) | Message::Pong(_) => {}
         }
     }
+}
+
+/// The longest a stream may stay open: its sound limit, half again for pauses, and half a minute.
+pub fn wall(stream_seconds: u64) -> Duration {
+    Duration::from_secs(stream_seconds + stream_seconds / 2 + 30)
 }
 
 /// For tests: the bytes of a PCM chunk of `samples` silence-free samples.

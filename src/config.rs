@@ -7,8 +7,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 /// A model the service can load: the name it answers by, the folder of the ONNX export in the pinned repository,
-/// the languages it takes as a prompt and the files with their size and SHA-256 (empty: a small text file, checked
-/// by size only).
+/// the languages it takes as a prompt and the files with their size and SHA-256.
 pub struct ModelSpec {
     pub name: &'static str,
     pub folder: &'static str,
@@ -53,7 +52,11 @@ pub const MODELS: &[ModelSpec] = &[ModelSpec {
             296_524,
             "f910aa78502daf04410654c3211180e6f83aafd6ef23a38739f25b6568421ba7",
         ),
-        ("vocab.txt", 22_162, ""),
+        (
+            "vocab.txt",
+            22_162,
+            "332f1de681e281f857ee125392d536a1b8a1bfcada93d7e3f68e2a006ca84dc1",
+        ),
     ],
 }];
 
